@@ -1,0 +1,80 @@
+name: Release
+
+# A release happens when a push to master changes the version in
+# src/metadata.json (KPlugin.Version), or by hand (Run workflow).
+# It tags vX.Y.Z, publishes a GitHub release with the .plasmoid package and
+# publishes it to the KDE Store (https://store.kde.org/p/2265660/).
+on:
+  push:
+    branches: [master]
+    paths: [src/metadata.json]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: KDE Store dry run (only sign in and show what would change)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  github:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      released: ${{ steps.version.outputs.exists == 'true' || steps.publish.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: version
+        name: Read the version
+        run: |
+          version=$(jq -er .KPlugin.Version src/metadata.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package
+        if: steps.version.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir dist
+          (cd src && zip -r -X "../dist/plasmoid-spotify-${VERSION}.plasmoid" .)
+          unzip -l "dist/plasmoid-spotify-${VERSION}.plasmoid"
+      - id: publish
+        name: Publish GitHub release
+        if: steps.version.outputs.exists != 'true' && !inputs.dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v${VERSION}" dist/*.plasmoid \
+            --target "$GITHUB_SHA" \
+            --title "Spotify Plasmoid ${VERSION}" \
+            --generate-notes
+
+  kde-store:
+    needs: github
+    # A dry run of an unreleased version has no release to read yet.
+    if: needs.github.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: LabyStudio/opendesktop-publish@v1
+        with:
+          product-id: 2265660
+          username: ${{ secrets.OPENDESKTOP_USERNAME }}
+          password: ${{ secrets.OPENDESKTOP_PASSWORD }}
+          release: v${{ needs.github.outputs.version }}
+          release-assets: |
+            *.plasmoid  description="Install with Get New Widgets, or: kpackagetool6 -t Plasma/Applet -i <file>"
+          # Get New Widgets offers every compatible file: keep only the new one.
+          archive-previous: all
+          dry-run: ${{ inputs.dry-run == true }}
