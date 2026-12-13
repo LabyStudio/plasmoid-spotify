@@ -74,7 +74,7 @@ jobs:
           password: ${{ secrets.OPENDESKTOP_PASSWORD }}
           release: v${{ needs.github.outputs.version }}
           release-assets: |
-            *.plasmoid  description="Install with Get New Widgets, or: kpackagetool6 -t Plasma/Applet -i <file>"
+            *.plasmoid  description="Install with Get New Widgets, or download it and run kpackagetool6 -t Plasma/Applet -i on it"
           # Get New Widgets offers every compatible file: keep only the new one.
           archive-previous: all
           dry-run: ${{ inputs.dry-run == true }}
